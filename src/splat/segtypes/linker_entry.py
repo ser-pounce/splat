@@ -256,6 +256,10 @@ class LinkerWriter:
                 prev_entry = entry.section_order_type
                 break
 
+        # Entries that don't belong to any listed section and have no previous section to
+        # attach to (e.g. a top-level `pad` segment) would otherwise be silently dropped
+        orphan_entries: List[LinkerEntry] = []
+
         any_load = False
         any_noload = False
         for entry in entries:
@@ -272,6 +276,8 @@ class LinkerWriter:
                         f"\nError on linker script generation: section '{prev_entry}' not found.\n  Make sure the section '{prev_entry}' is listed on 'section_order' of the yaml options."
                     )
                 section_entries[prev_entry].append(entry)
+            else:
+                orphan_entries.append(entry)
             any_load = any_load or not entry.noload
             any_noload = any_noload or entry.noload
             prev_entry = entry.section_order_type
@@ -289,14 +295,24 @@ class LinkerWriter:
         if any_load:
             # Only emit normal segment if there's at least one normal entry
             self._write_segment_sections(
-                segment, seg_name, section_entries, noload=False, is_first=is_first
+                segment,
+                seg_name,
+                section_entries,
+                orphan_entries,
+                noload=False,
+                is_first=is_first,
             )
             is_first = False
 
         if any_noload:
             # Only emit NOLOAD segment if there is at least one noload entry
             self._write_segment_sections(
-                segment, seg_name, section_entries, noload=True, is_first=is_first
+                segment,
+                seg_name,
+                section_entries,
+                orphan_entries,
+                noload=True,
+                is_first=is_first,
             )
             is_first = False
 
@@ -691,6 +707,7 @@ class LinkerWriter:
         segment: Segment,
         seg_name: str,
         section_entries: OrderedDict[str, List[LinkerEntry]],
+        orphan_entries: List[LinkerEntry],
         noload: bool,
         is_first: bool,
     ):
@@ -698,6 +715,10 @@ class LinkerWriter:
             self._end_block()
 
         self._begin_segment(segment, seg_name, noload=noload, is_first=is_first)
+
+        for entry in orphan_entries:
+            if entry.noload == noload:
+                entry.emit_entry(self)
 
         for section_name, entries in section_entries.items():
             if len(entries) == 0:
